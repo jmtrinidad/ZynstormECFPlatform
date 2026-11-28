@@ -6,6 +6,7 @@ using ZynstormECFPlatform.Abstractions.DataServices;
 using ZynstormECFPlatform.Abstractions.Services;
 using ZynstormECFPlatform.Core.Entities;
 using ZynstormECFPlatform.Data;
+using ZynstormECFPlatform.Services.Ri.EasyInvoice;
 using ZynstormECFPlatform.Services.Ri.Html;
 
 namespace ZynstormECFPlatform.Services.Ri;
@@ -38,6 +39,11 @@ public class CertificationRiModelService(
             ?? throw new InvalidOperationException($"No se encontró el comprobante {ncf} para el cliente.");
 
         var company = await BuildCompanyHeaderAsync(client);
+        if (format.Template.Engine == RiTemplateEngine.EasyInvoice)
+        {
+            return new RiRenderResult(EasyInvoiceRiRenderer.Render(doc.XmlSent, company), "application/pdf", $"RI_{ncf}.pdf");
+        }
+
         var logo = await formatService.GetLogoForClientAsync(client.ClientId);
         var xml = await ResolveXmlForRiAsync(doc);
         var html = RiHtmlRenderer.Render(format.Template.Html, xml, company, format.SampleDataJson, logo);
@@ -95,7 +101,8 @@ public class CertificationRiModelService(
 
         var company = await BuildCompanyHeaderAsync(client);
         var format = await formatService.ResolveForClientAsync(client.ClientId);
-        var logo = format.Template is null ? null : await formatService.GetLogoForClientAsync(client.ClientId);
+        var isEasyInvoice = format.Template?.Engine == RiTemplateEngine.EasyInvoice;
+        var logo = format.Template is null || isEasyInvoice ? null : await formatService.GetLogoForClientAsync(client.ClientId);
         var faltantes = new List<string>();
 
         using (var zipStream = new FileStream(zipPath, FileMode.Create))
@@ -115,6 +122,11 @@ public class CertificationRiModelService(
                     if (format.Template is null)
                     {
                         bytes = RiPdfRenderer.Render(ParseEcfType(doc.EcfType.Code), xml, company);
+                        extension = "pdf";
+                    }
+                    else if (isEasyInvoice)
+                    {
+                        bytes = EasyInvoiceRiRenderer.Render(doc.XmlSent, company);
                         extension = "pdf";
                     }
                     else
