@@ -27,5 +27,6 @@ namespace ZynstormECFPlatform.Dtos
         public int Pendientes { get; set; }
         public int Procesando { get; set; }
         public int Rechazadas { get; set; }
+        public int Reemplazadas { get; set; } // Intentos fallidos reemplazados por otro envío del mismo eNCF
     }
 }

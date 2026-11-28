@@ -35,13 +35,80 @@ public class EcfTransportFailureSelectionTests
         Assert.Equal([4], selected.Select(d => d.EcfDocumentId));
     }
 
+    [Fact]
+    public void Decide_ExplainsWhyEachNcfIsNotRequeued()
+    {
+        var decisions = EcfTransportFailureSelection.Decide(
+            [
+                Doc(1, ncf: "E320000000522"), Doc(2, ncf: "E320000000522", status: 10, transportFailure: false),
+                Doc(3, ncf: "E320000000525", transportFailure: false),
+                Doc(4, ncf: "E320000000524"),
+            ],
+            Now, MaxAge);
+
+        Assert.Equal(EcfRetrySkipReason.AlreadyAccepted, decisions.Single(d => d.Ncf == "E320000000522").Reason);
+        Assert.Equal(EcfRetrySkipReason.DgiiRejected, decisions.Single(d => d.Ncf == "E320000000525").Reason);
+        Assert.Equal(EcfRetrySkipReason.None, decisions.Single(d => d.Ncf == "E320000000524").Reason);
+
+        var text = EcfTransportFailureSelection.DescribeSkipped(decisions);
+        Assert.Contains("1 ya aceptado(s) en otro envío (E320000000522)", text);
+        Assert.Contains("E320000000525", text);
+        Assert.DoesNotContain("E320000000524", text);
+    }
+
+    [Fact]
+    public void ReplacedOlderAttempts_DoNotBlockTheLatest()
+    {
+        // Los intentos viejos quedan en 13 (reemplazado); el último fallido se sigue reintentando.
+        var selected = EcfTransportFailureSelection.Select([Doc(1, status: 13), Doc(2, status: 13), Doc(3)], Now, MaxAge);
+        Assert.Equal([3], selected.Select(d => d.EcfDocumentId));
+    }
+
+    [Fact]
+    public void Superseded_OlderFailedAttemptsAreReplacedByTheLatest()
+    {
+        // E320000000524: cuatro envíos fallidos; quedan reemplazados los tres primeros.
+        var superseded = EcfTransportFailureSelection.Superseded([Doc(1), Doc(2), Doc(3), Doc(4)]);
+        Assert.Equal([(1, 4), (2, 4), (3, 4)], superseded);
+    }
+
+    [Fact]
+    public void Superseded_WhenAccepted_AllFailedAttemptsAreReplacedByTheAcceptedOne()
+    {
+        // E320000000522: dos fallidos y luego aceptado. También un fallido posterior al aceptado.
+        var superseded = EcfTransportFailureSelection.Superseded(
+            [Doc(1), Doc(2), Doc(3, status: 10, transportFailure: false), Doc(4)]);
+        Assert.Equal([(1, 3), (2, 3), (4, 3)], superseded);
+    }
+
+    [Fact]
+    public void Superseded_LeavesInFlightAndAlreadyReplacedAlone()
+    {
+        var superseded = EcfTransportFailureSelection.Superseded(
+            [Doc(1, status: 13), Doc(2, status: 8, transportFailure: false), Doc(3)]);
+        Assert.Empty(superseded);
+    }
+
+    [Fact]
+    public void Superseded_SingleDocument_IsNeverReplaced()
+    {
+        Assert.Empty(EcfTransportFailureSelection.Superseded([Doc(1)]));
+    }
+
+    [Fact]
+    public void Superseded_DifferentClientsOrNcfs_AreIndependent()
+    {
+        var superseded = EcfTransportFailureSelection.Superseded(
+            [Doc(1, clientId: 1), Doc(2, clientId: 2), Doc(3, ncf: "E320000000530"), Doc(4, ncf: "E320000000530")]);
+        Assert.Equal([(3, 4)], superseded);
+    }
+
     [Theory]
     [InlineData(10)] // aceptado (como E320000000522)
     [InlineData(11)] // aceptado condicional
     [InlineData(7)]  // en cola
     [InlineData(8)]  // enviando
     [InlineData(9)]  // enviado, esperando estado
-    [InlineData(13)] // omitido porque ya se aceptó
     public void NcfWithAnAcceptedOrInFlightDocument_IsSkipped(int otherStatus)
     {
         var selected = EcfTransportFailureSelection.Select([Doc(1), Doc(2, status: otherStatus, transportFailure: false)], Now, MaxAge);

@@ -285,6 +285,38 @@ public class ReceivedEcfProductionService : IReceivedEcfProductionService
 
             var document = await CreateEcfDocumentAsync(dto, client, clientBranch, apiKey, currency, ecfType);
 
+            // Reenvío de un eNCF cuyos intentos anteriores fallaron: esos intentos pasan a
+            // "Reemplazado" (13) para que no cuenten como rechazados ni ofrezcan reenvío. En este
+            // punto ninguno está aceptado ni en curso (si no, la decisión habría sido Replay), así
+            // que un 11 aquí es un rechazo y no un aceptado condicional.
+            var failedIds = existing
+                .Where(previous => previous.EcfStatusId is 3 or 11 or 12)
+                .Select(previous => previous.EcfDocumentId)
+                .ToList();
+
+            if (failedIds.Count > 0)
+            {
+                var now = DateTime.UtcNow;
+                await _ecfDocumentService.Table
+                    .Where(previous => failedIds.Contains(previous.EcfDocumentId)
+                                       && (previous.EcfStatusId == 3 || previous.EcfStatusId == 11 || previous.EcfStatusId == 12))
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(previous => previous.EcfStatusId, 13)
+                            .SetProperty(previous => previous.LastUpdateUtc, (DateTime?)now),
+                        token);
+
+                foreach (var failedId in failedIds)
+                {
+                    await _ecfStatusHistoryService.InsertAsync(new EcfStatusHistory
+                    {
+                        EcfDocumentId = failedId,
+                        EcfStatusId = 13,
+                        Message = $"Reemplazado por el reenvío del eNCF {eNcf} (documento {document.EcfDocumentId})."
+                    });
+                }
+            }
+
             return new EmitClaim(document, null, existing.Count + 1);
         }, IsolationLevel.ReadCommitted, cancellationToken);
     }

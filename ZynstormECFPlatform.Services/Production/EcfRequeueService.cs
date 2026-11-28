@@ -13,7 +13,7 @@ public enum EcfRequeueOutcome { Ok, NotFound, Conflict }
 public sealed record EcfRequeueResult(EcfRequeueOutcome Outcome, EcfRequeueAction? Action, string Message);
 
 /// <summary>Resultado del reenvío masivo de los fallos de conexión.</summary>
-public sealed record EcfBulkRequeueResult(int Requeued, IReadOnlyList<string> Ncfs, string Message);
+public sealed record EcfBulkRequeueResult(int Requeued, IReadOnlyList<string> Ncfs, string Message, int Superseded = 0);
 
 public interface IEcfRequeueService
 {
@@ -83,6 +83,7 @@ public class EcfRequeueService(StorageContext context, IConfiguration configurat
             {
                 d.EcfDocumentId,
                 d.ClientId,
+                d.Ncf,
                 d.EcfStatusId,
                 d.RegisteredAt,
                 d.LastUpdateUtc,
@@ -95,6 +96,21 @@ public class EcfRequeueService(StorageContext context, IConfiguration configurat
         if (row is null)
         {
             return new EcfRequeueResult(EcfRequeueOutcome.NotFound, null, "No se encontró el comprobante o no tiene permisos sobre él.");
+        }
+
+        // Un intento viejo del mismo eNCF no se reenvía: si el eNCF ya se aceptó o hay un envío más
+        // reciente, reenviar este solo crea otra fila (la DGII ya tiene o tendrá el otro).
+        if (await context.Set<EcfDocument>().AsNoTracking().AnyAsync(
+                o => o.ClientId == row.ClientId
+                     && o.Ncf == row.Ncf
+                     && o.EcfDocumentId != row.EcfDocumentId
+                     && (o.EcfStatusId == 10 || o.EcfDocumentId > row.EcfDocumentId),
+                cancellationToken))
+        {
+            return new EcfRequeueResult(
+                EcfRequeueOutcome.Conflict,
+                null,
+                $"El eNCF {row.Ncf} ya fue aceptado o tiene un envío más reciente; este intento quedó reemplazado.");
         }
 
         var observed = row.LastUpdateUtc ?? row.RegisteredAt;
@@ -188,8 +204,25 @@ public class EcfRequeueService(StorageContext context, IConfiguration configurat
                 r.EcfDocumentId, r.ClientId, r.Ncf, r.EcfStatusId, r.HasSignedXml, r.HasTrackId,
                 r.LastWasTransportFailure, r.Transmissions, r.RegisteredAt, r.LastUpdateUtc ?? r.RegisteredAt));
 
+        var candidateList = candidates.ToList();
+
+        // Los intentos fallidos viejos de cada eNCF pasan a "Reemplazado" (13): ya no cuentan como
+        // rechazados ni ofrecen reenvío. Así quedan también los duplicados creados antes de este cambio.
+        var superseded = await SupersedeAsync(
+            EcfTransportFailureSelection.Superseded(candidateList),
+            performedBy,
+            cancellationToken);
+
+        // Reflejar el cambio antes de decidir (un 13 no bloquea, pero el estado debe ser el real).
+        var supersededIds = superseded.ToHashSet();
+        candidateList = candidateList
+            .Select(c => supersededIds.Contains(c.EcfDocumentId) ? c with { EcfStatusId = 13 } : c)
+            .ToList();
+
+        var decisions = EcfTransportFailureSelection.Decide(candidateList, now, maxAge);
+
         var requeued = new List<string>();
-        foreach (var doc in EcfTransportFailureSelection.Select(candidates, now, maxAge))
+        foreach (var doc in decisions.Where(d => d.Requeue is not null).Select(d => d.Requeue!).OrderBy(d => d.EcfDocumentId))
         {
             var claimed = await ClaimAndEnqueueAsync(
                 doc.EcfDocumentId,
@@ -209,7 +242,52 @@ public class EcfRequeueService(StorageContext context, IConfiguration configurat
             ? "No hay comprobantes rechazados por fallo de conexión para reenviar."
             : $"{requeued.Count} comprobante(s) en cola para reenviarse a la DGII.";
 
-        return new EcfBulkRequeueResult(requeued.Count, requeued, message);
+        var skipped = EcfTransportFailureSelection.DescribeSkipped(decisions);
+        if (skipped.Length > 0)
+            message += $" No se reenviaron: {skipped}.";
+
+        if (superseded.Count > 0)
+            message += $" {superseded.Count} intento(s) fallido(s) repetido(s) se marcaron como reemplazados.";
+
+        return new EcfBulkRequeueResult(requeued.Count, requeued, message, superseded.Count);
+    }
+
+    /// <summary>Pasa a 13 (reemplazado) los intentos fallidos indicados, con su rastro. Devuelve los ids cambiados.</summary>
+    private async Task<IReadOnlyList<int>> SupersedeAsync(
+        IReadOnlyList<(int EcfDocumentId, int ReplacedBy)> superseded,
+        string performedBy,
+        CancellationToken cancellationToken)
+    {
+        var changed = new List<int>();
+        var now = DateTime.UtcNow;
+
+        foreach (var (documentId, replacedBy) in superseded)
+        {
+            // Solo si sigue fallido: no se pisa un documento que otro proceso acaba de mover.
+            var updated = await context.Set<EcfDocument>()
+                .Where(d => d.EcfDocumentId == documentId && (d.EcfStatusId == 3 || d.EcfStatusId == 12))
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(d => d.EcfStatusId, 13)
+                        .SetProperty(d => d.LastUpdateUtc, (DateTime?)now),
+                    cancellationToken);
+
+            if (updated == 0)
+                continue;
+
+            context.Set<EcfStatusHistory>().Add(new EcfStatusHistory
+            {
+                EcfDocumentId = documentId,
+                EcfStatusId = 13,
+                Message = $"Reemplazado por el documento {replacedBy} del mismo eNCF (marcado por {performedBy})."
+            });
+            changed.Add(documentId);
+        }
+
+        if (changed.Count > 0)
+            await context.SaveChangesAsync(cancellationToken);
+
+        return changed;
     }
 
     /// <summary>

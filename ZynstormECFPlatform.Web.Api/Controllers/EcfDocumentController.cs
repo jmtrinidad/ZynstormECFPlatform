@@ -127,7 +127,13 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                                                  e.EcfStatus.Name != "Error" &&
                                                  e.EcfStatus.Name != "SendPending" &&
                                                  e.EcfStatus.Name != "Sending" &&
-                                                 e.EcfStatus.Name != "Sent");
+                                                 e.EcfStatus.Name != "Sent" &&
+                                                 e.EcfStatus.Name != "Cancelled");
+                    }
+                    else if (status.Equals("replaced", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Intentos fallidos reemplazados por otro envío del mismo eNCF.
+                        query = query.Where(e => e.EcfStatus.Name == "Cancelled");
                     }
                 }
 
@@ -173,7 +179,8 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                     Itbis = e.Itbistotal,
                     Status = e.EcfStatus.Name == "Accepted" ? "accepted" :
                              (e.EcfStatus.Name == "Rejected" || e.EcfStatus.Name == "ValidationFailed" || e.EcfStatus.Name == "Error") ? "rejected" :
-                             (e.EcfStatus.Name == "SendPending" || e.EcfStatus.Name == "Sending" || e.EcfStatus.Name == "Sent") ? "pending" : "processing",
+                             (e.EcfStatus.Name == "SendPending" || e.EcfStatus.Name == "Sending" || e.EcfStatus.Name == "Sent") ? "pending" :
+                             e.EcfStatus.Name == "Cancelled" ? "replaced" : "processing",
                     DgiiTrackId = e.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => t.TrackId).FirstOrDefault(),
                     SentAtUtc = e.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => (DateTime?)t.SentAtUtc).FirstOrDefault(),
                     RegisteredAt = e.RegisteredAt,
@@ -182,7 +189,12 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                     EcfStatusId = e.EcfStatusId,
                     LastActivityUtc = e.LastUpdateUtc ?? e.RegisteredAt,
                     HasSignedXml = e.EcfXmlDocuments.Any(x => x.XmlSigned != null && x.XmlSigned != ""),
-                    HasTrackId = e.EcfTransmissions.Any(t => t.TrackId != "")
+                    HasTrackId = e.EcfTransmissions.Any(t => t.TrackId != ""),
+                    // Intento viejo: el eNCF ya se aceptó o tiene un envío más reciente (no se ofrece reenviar).
+                    Superseded = _ecfDocumentService.Table.Any(o => o.ClientId == e.ClientId
+                                                                    && o.Ncf == e.Ncf
+                                                                    && o.EcfDocumentId != e.EcfDocumentId
+                                                                    && (o.EcfStatusId == 10 || o.EcfDocumentId > e.EcfDocumentId))
                 });
 
                 // Paginación si se especifica
@@ -216,9 +228,11 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                     SentDate = (x.SentAtUtc ?? x.RegisteredAt).ToDrTime().ToString("yyyy-MM-dd HH:mm:ss"),
                     ResponseDate = x.SignatureDateTime.HasValue ? x.SignatureDateTime.Value.ToString("yyyy-MM-dd HH:mm:ss") : null,
                     DgiiMessage = x.DgiiMessage,
-                    RequeueAction = _requeueService
-                        .Evaluate(new EcfRequeueSnapshot(x.EcfStatusId, x.HasSignedXml, x.HasTrackId, x.LastActivityUtc))
-                        ?.ToString().ToLowerInvariant()
+                    RequeueAction = x.Superseded
+                        ? null
+                        : _requeueService
+                            .Evaluate(new EcfRequeueSnapshot(x.EcfStatusId, x.HasSignedXml, x.HasTrackId, x.LastActivityUtc))
+                            ?.ToString().ToLowerInvariant()
                 }).ToList();
 
                 var paginatedResponse = new PaginatedResponseDto<EcfDocumentViewDto>
@@ -264,6 +278,12 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                 if (document == null)
                     return NotFound(new { message = "No se encontró la factura o no tiene permisos para verla." });
 
+                var superseded = await _ecfDocumentService.Table.AnyAsync(o => o.ClientId == document.ClientId
+                                                                             && o.Ncf == document.Ncf
+                                                                             && o.EcfDocumentId != document.EcfDocumentId
+                                                                             && (o.EcfStatusId == 10 || o.EcfDocumentId > document.EcfDocumentId),
+                                                                        cancellationToken);
+
                 var dto = new EcfDocumentViewDto
                 {
                     Id = document.GuidId,
@@ -281,13 +301,14 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                     Itbis = document.Itbistotal,
                     Status = document.EcfStatus.Name == "Accepted" ? "accepted" :
                              (document.EcfStatus.Name == "Rejected" || document.EcfStatus.Name == "ValidationFailed" || document.EcfStatus.Name == "Error") ? "rejected" :
-                             (document.EcfStatus.Name == "SendPending" || document.EcfStatus.Name == "Sending" || document.EcfStatus.Name == "Sent") ? "pending" : "processing",
+                             (document.EcfStatus.Name == "SendPending" || document.EcfStatus.Name == "Sending" || document.EcfStatus.Name == "Sent") ? "pending" :
+                             document.EcfStatus.Name == "Cancelled" ? "replaced" : "processing",
                     DgiiTrackId = document.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => t.TrackId).FirstOrDefault(),
                     SentDate = (document.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => (DateTime?)t.SentAtUtc).FirstOrDefault() ?? document.RegisteredAt).ToDrTime().ToString("yyyy-MM-dd HH:mm:ss"),
                     ResponseDate = document.SignatureDateTime.HasValue ? document.SignatureDateTime.Value.ToString("yyyy-MM-dd HH:mm:ss") : null,
                     Xml = document.EcfXmlDocuments.Select(x => !string.IsNullOrEmpty(x.XmlSigned) ? x.XmlSigned : x.XmlUnsigned).FirstOrDefault(),
                     DgiiMessage = document.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => t.ResponseMessage).FirstOrDefault(),
-                    RequeueAction = _requeueService
+                    RequeueAction = superseded ? null : _requeueService
                         .Evaluate(new EcfRequeueSnapshot(
                             document.EcfStatusId,
                             document.EcfXmlDocuments.Any(x => !string.IsNullOrEmpty(x.XmlSigned)),
@@ -530,13 +551,16 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                                                         name != "Error" &&
                                                         name != "SendPending" &&
                                                         name != "Sending" &&
-                                                        name != "Sent");
+                                                        name != "Sent" &&
+                                                        name != "Cancelled");
+                var reemplazadas = statsList.Count(name => name == "Cancelled");
 
                 var dto = new EcfDocumentStatsDto
                 {
                     Aceptadas = aceptadas,
                     Pendientes = pendientes,
                     Procesando = procesando,
+                    Reemplazadas = reemplazadas,
                     Rechazadas = rechazadas
                 };
 

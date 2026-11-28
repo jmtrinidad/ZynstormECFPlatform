@@ -14,7 +14,7 @@ namespace ZynstormECFPlatform.Services.Jobs;
 [DisableConcurrentExecution(timeoutInSeconds: 300)]
 public class EcfTransportFailureRetryJob(IEcfRequeueService requeueService, ILogger<EcfTransportFailureRetryJob> logger)
 {
-    public async Task RunAsync(CancellationToken cancellationToken)
+    public async Task<string> RunAsync(CancellationToken cancellationToken)
     {
         var result = await requeueService.RequeueTransportFailuresAsync(
             clientId: null,
@@ -23,12 +23,11 @@ public class EcfTransportFailureRetryJob(IEcfRequeueService requeueService, ILog
             performedBy: "el reintento automático",
             cancellationToken);
 
-        if (result.Requeued > 0)
-        {
-            logger.LogInformation(
-                "Reintento de fallos de conexión con la DGII: {Count} comprobante(s) en cola ({Ncfs}).",
-                result.Requeued,
-                string.Join(", ", result.Ncfs));
-        }
+        // Siempre se registra, aunque no haya nada que reenviar, para saber que el job corrió y por qué
+        // no envió (ya aceptados, rechazos reales de la DGII, etc.).
+        logger.LogInformation("Reintento de fallos de conexión con la DGII: {Message}", result.Message);
+
+        // Hangfire guarda el valor de retorno: se ve en el panel, en el detalle de cada ejecución.
+        return result.Message;
     }
 }
