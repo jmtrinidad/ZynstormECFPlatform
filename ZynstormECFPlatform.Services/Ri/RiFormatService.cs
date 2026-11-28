@@ -142,7 +142,11 @@ public class RiFormatService(StorageContext context) : IRiFormatService
 
     public async Task<IReadOnlyList<RiHtmlTemplateDto>> ListTemplatesAsync()
     {
-        var templates = await context.Set<RiHtmlTemplate>().OrderBy(t => t.Name).ToListAsync();
+        // Los formatos del sistema (EasyInvoice) primero, luego los HTML subidos.
+        var templates = await context.Set<RiHtmlTemplate>()
+            .OrderBy(t => t.Engine == RiTemplateEngine.Html)
+            .ThenBy(t => t.Name)
+            .ToListAsync();
         var result = new List<RiHtmlTemplateDto>();
         foreach (var template in templates)
         {
@@ -170,6 +174,14 @@ public class RiFormatService(StorageContext context) : IRiFormatService
 
         // Mismo nombre = misma plantilla: se reemplaza su contenido y se conservan los tipos/clientes que la usan.
         var existing = await context.Set<RiHtmlTemplate>().FirstOrDefaultAsync(t => t.Name == name);
+        if (existing is not null && existing.Engine != RiTemplateEngine.Html)
+        {
+            return new RiHtmlTemplateUploadResultDto(
+                null,
+                [$"'{name}' es un formato del sistema y no se puede reemplazar; suba el HTML con otro nombre."],
+                validation.Warnings);
+        }
+
         if (existing is not null)
         {
             existing.FileName = fileName;
@@ -199,6 +211,11 @@ public class RiFormatService(StorageContext context) : IRiFormatService
     {
         var entity = await context.Set<RiHtmlTemplate>().FirstOrDefaultAsync(t => t.GuidId == guidId)
             ?? throw new InvalidOperationException("Formato no encontrado.");
+
+        if (entity.Engine != RiTemplateEngine.Html)
+        {
+            throw new InvalidOperationException($"'{entity.Name}' es un formato del sistema y no se puede borrar.");
+        }
 
         var inUse = await UsageCountAsync(entity.RiHtmlTemplateId);
         if (inUse > 0)
@@ -340,7 +357,7 @@ public class RiFormatService(StorageContext context) : IRiFormatService
     }
 
     private async Task<RiHtmlTemplateDto> ToDtoAsync(RiHtmlTemplate t) =>
-        new(t.GuidId, t.Name, t.FileName, t.RegisteredAt, await UsageCountAsync(t.RiHtmlTemplateId));
+        new(t.GuidId, t.Name, t.FileName, t.RegisteredAt, await UsageCountAsync(t.RiHtmlTemplateId), t.Engine);
 
     private async Task<ClientTypeDto> GetTypeDtoAsync(string guidId)
     {
