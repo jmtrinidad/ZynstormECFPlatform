@@ -332,6 +332,17 @@ RecurringJob.AddOrUpdate<ZynstormECFPlatform.Services.Jobs.PaymentSuspensionJob>
     new RecurringJobOptions { TimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo") }
 );
 
+// Comprobantes rechazados por fallo de conexión con la DGII: se reenvían solos cada pocos minutos.
+if (app.Configuration.GetValue("EcfTransmit:TransportRetryEnabled", true))
+{
+    RecurringJob.AddOrUpdate<ZynstormECFPlatform.Services.Jobs.EcfTransportFailureRetryJob>(
+        "EcfTransportFailureRetryJob",
+        job => job.RunAsync(default),
+        app.Configuration.GetValue("EcfTransmit:TransportRetryCron", "*/10 * * * *"),
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo") }
+    );
+}
+
 if (app.Configuration.GetValue("Dgii:DailyRefreshEnabled", true))
 {
     RecurringJob.AddOrUpdate<ZynstormECFPlatform.Services.Jobs.DgiiRncRefreshJob>(

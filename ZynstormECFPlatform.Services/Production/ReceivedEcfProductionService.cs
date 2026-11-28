@@ -19,6 +19,8 @@ using ZynstormECFPlatform.Dtos;
 using ZynstormECFPlatform.Services.Billing;
 using ZynstormECFPlatform.Services.Jobs;
 
+using ZynstormECFPlatform.Services.Notifications;
+
 namespace ZynstormECFPlatform.Services.Production;
 
 public class ReceivedEcfProductionService : IReceivedEcfProductionService
@@ -51,6 +53,7 @@ public class ReceivedEcfProductionService : IReceivedEcfProductionService
     private readonly IHostEnvironment _hostEnvironment;
     private readonly IClientUsageService _clientUsageService;
     private readonly IEcfLookupService _lookupService;
+    private readonly IEcfEmailNotificationService _notifications;
     private readonly EcfReferenceCache _referenceCache;
     private readonly IBillingAccountService _billingAccountService;
 
@@ -79,8 +82,10 @@ public class ReceivedEcfProductionService : IReceivedEcfProductionService
         IClientUsageService clientUsageService,
         IEcfLookupService lookupService,
         EcfReferenceCache referenceCache,
-        IBillingAccountService billingAccountService)
+        IBillingAccountService billingAccountService,
+        IEcfEmailNotificationService notifications)
     {
+        _notifications = notifications;
         _clientService = clientService;
         _apiKeyService = apiKeyService;
         _encryptedService = encryptedService;
@@ -601,6 +606,13 @@ public class ReceivedEcfProductionService : IReceivedEcfProductionService
             await SaveTransmissionAsync(ecfDocument, transmission, statusId: 12, signedXml);
             await MarkDocumentAsync(ecfDocument, 12, resultDto.Message);
             await AddLogAsync(ecfDocument, clientId, "Error", resultDto.Message, JsonSerializer.Serialize(transmission));
+            await _notifications.NotifyNotAcceptedOnceAsync(
+                ecfDocument,
+                12,
+                transmission.TransportFailure
+                    ? $"{resultDto.Message} Se reintentará automáticamente."
+                    : resultDto.Message,
+                cancellationToken);
             return TransmitStep.Completed;
         }
 
@@ -635,6 +647,11 @@ public class ReceivedEcfProductionService : IReceivedEcfProductionService
         {
             await AddLogAsync(ecfDocument, clientId, "Information", $"e-CF aprobado. CodigoSeguridad: {resultDto.SecurityCode}. FechaFirma: {resultDto.SignatureDate}. QR: {resultDto.QrUrl}.");
             await _clientUsageService.RegisterAcceptedAsync(ecfDocument.EcfDocumentId, clientId, cancellationToken);
+        }
+        else
+        {
+            // Rechazo con respuesta inmediata y sin TrackId (p. ej. un RFCE "Rechazado | 004").
+            await _notifications.NotifyNotAcceptedOnceAsync(ecfDocument, finalStatusId, resultDto.Message, cancellationToken);
         }
 
         return TransmitStep.Completed;
@@ -723,6 +740,9 @@ public class ReceivedEcfProductionService : IReceivedEcfProductionService
 
         if (resultDto.Success || resultDto.IsAcceptedConditional)
             await _clientUsageService.RegisterAcceptedAsync(ecfDocument.EcfDocumentId, clientId, cancellationToken);
+        else if (statusId is 11 or 12)
+            // La DGII lo rechazó al momento (con TrackId): el job de seguimiento no corre en este caso.
+            await _notifications.NotifyNotAcceptedOnceAsync(ecfDocument, statusId, resultDto.Message, cancellationToken);
 
         if (IsPendingDgiiStatus(status))
         {
@@ -1000,6 +1020,11 @@ public class ReceivedEcfProductionService : IReceivedEcfProductionService
             12,
             $"Se agotaron los reintentos de transmisión a la DGII ({attemptNumber} intentos). El documento se puede reenviar con el mismo eNCF.");
         await AddLogAsync(ecfDocument, clientId, "Error", $"Se agotaron los reintentos de transmisión tras {attemptNumber} intentos.");
+        await _notifications.NotifyNotAcceptedOnceAsync(
+            ecfDocument,
+            12,
+            $"No fue posible conectar con la DGII tras {attemptNumber} intentos. Se reintentará automáticamente.",
+            cancellationToken);
 
         return new DeferredTransmitOutcome(null);
     }

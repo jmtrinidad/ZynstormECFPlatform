@@ -21,9 +21,11 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
         ISignedXmlExportService signedXmlExportService,
         IDgiiExcelReportService dgiiExcelReportService,
         IClientService clientService,
+        IEcfRequeueService requeueService,
         ILogger<EcfDocumentController> logger) : ControllerBase
     {
         private readonly IEcfDocumentService _ecfDocumentService = ecfDocumentService;
+        private readonly IEcfRequeueService _requeueService = requeueService;
         private readonly ISignedXmlExportService _signedXmlExport = signedXmlExportService;
         private readonly IDgiiExcelReportService _dgiiExcelReport = dgiiExcelReportService;
         private readonly IClientService _clientService = clientService;
@@ -176,7 +178,11 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                     SentAtUtc = e.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => (DateTime?)t.SentAtUtc).FirstOrDefault(),
                     RegisteredAt = e.RegisteredAt,
                     SignatureDateTime = e.SignatureDateTime,
-                    DgiiMessage = e.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => t.ResponseMessage).FirstOrDefault()
+                    DgiiMessage = e.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => t.ResponseMessage).FirstOrDefault(),
+                    EcfStatusId = e.EcfStatusId,
+                    LastActivityUtc = e.LastUpdateUtc ?? e.RegisteredAt,
+                    HasSignedXml = e.EcfXmlDocuments.Any(x => x.XmlSigned != null && x.XmlSigned != ""),
+                    HasTrackId = e.EcfTransmissions.Any(t => t.TrackId != "")
                 });
 
                 // Paginación si se especifica
@@ -209,7 +215,10 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                     DgiiTrackId = x.DgiiTrackId,
                     SentDate = (x.SentAtUtc ?? x.RegisteredAt).ToDrTime().ToString("yyyy-MM-dd HH:mm:ss"),
                     ResponseDate = x.SignatureDateTime.HasValue ? x.SignatureDateTime.Value.ToString("yyyy-MM-dd HH:mm:ss") : null,
-                    DgiiMessage = x.DgiiMessage
+                    DgiiMessage = x.DgiiMessage,
+                    RequeueAction = _requeueService
+                        .Evaluate(new EcfRequeueSnapshot(x.EcfStatusId, x.HasSignedXml, x.HasTrackId, x.LastActivityUtc))
+                        ?.ToString().ToLowerInvariant()
                 }).ToList();
 
                 var paginatedResponse = new PaginatedResponseDto<EcfDocumentViewDto>
@@ -277,7 +286,14 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                     SentDate = (document.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => (DateTime?)t.SentAtUtc).FirstOrDefault() ?? document.RegisteredAt).ToDrTime().ToString("yyyy-MM-dd HH:mm:ss"),
                     ResponseDate = document.SignatureDateTime.HasValue ? document.SignatureDateTime.Value.ToString("yyyy-MM-dd HH:mm:ss") : null,
                     Xml = document.EcfXmlDocuments.Select(x => !string.IsNullOrEmpty(x.XmlSigned) ? x.XmlSigned : x.XmlUnsigned).FirstOrDefault(),
-                    DgiiMessage = document.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => t.ResponseMessage).FirstOrDefault()
+                    DgiiMessage = document.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).Select(t => t.ResponseMessage).FirstOrDefault(),
+                    RequeueAction = _requeueService
+                        .Evaluate(new EcfRequeueSnapshot(
+                            document.EcfStatusId,
+                            document.EcfXmlDocuments.Any(x => !string.IsNullOrEmpty(x.XmlSigned)),
+                            document.EcfTransmissions.Any(t => !string.IsNullOrEmpty(t.TrackId)),
+                            document.LastUpdateUtc ?? document.RegisteredAt))
+                        ?.ToString().ToLowerInvariant()
                 };
 
                 return Ok(dto);
@@ -435,6 +451,54 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
 
                 default:
                     return NotFound(new { message = result.Message });
+            }
+        }
+
+        /// <summary>
+        /// Re-encola un comprobante atascado: lo reenvía a la DGII o vuelve a consultar su estado,
+        /// según lo que corresponda. Un SA puede sobre cualquier cliente; el resto, solo sobre los suyos.
+        /// </summary>
+        [HttpPost("guid/{guid}/requeue")]
+        public async Task<IActionResult> Requeue(string guid, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var userName = User.Identity?.Name ?? CurrentUserId ?? "usuario";
+                var result = await _requeueService.RequeueAsync(guid, CurrentUserId, IsSA, userName, cancellationToken);
+
+                return result.Outcome switch
+                {
+                    EcfRequeueOutcome.Ok => Ok(new { action = result.Action!.Value.ToString().ToLowerInvariant(), message = result.Message }),
+                    EcfRequeueOutcome.NotFound => NotFound(new { message = result.Message }),
+                    _ => Conflict(new { message = result.Message })
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error re-encolando la factura {Guid}: {Message}", guid, ex.Message);
+                return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Error interno al re-encolar la factura." });
+            }
+        }
+
+        /// <summary>
+        /// Reenvía a la DGII todos los comprobantes rechazados por fallo de conexión (timeout,
+        /// "Connection reset by peer"), por si el job recurrente no los logró enviar. Uno por eNCF y
+        /// nunca si ese eNCF ya fue aceptado. Un SA sobre todos (o el cliente indicado); el resto,
+        /// sobre sus clientes.
+        /// </summary>
+        [HttpPost("requeue-transport-failures")]
+        public async Task<IActionResult> RequeueTransportFailures([FromQuery] int? clientId, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var userName = User.Identity?.Name ?? CurrentUserId ?? "usuario";
+                var result = await _requeueService.RequeueTransportFailuresAsync(clientId, CurrentUserId, IsSA, userName, cancellationToken);
+                return Ok(new { requeued = result.Requeued, ncfs = result.Ncfs, message = result.Message });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error reenviando los fallos de conexión: {Message}", ex.Message);
+                return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Error interno al reenviar los comprobantes." });
             }
         }
 

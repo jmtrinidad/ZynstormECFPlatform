@@ -13,6 +13,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISerialGeneratorService, SerialGeneratorService>();
         services.AddTransient<IEncryptedService, EncryptedService>();
         services.AddTransient<IEmailService, EmailService>();
+        services.AddTransient<Notifications.IEcfEmailNotificationService, Notifications.EcfEmailNotificationService>();
         
         services.AddMemoryCache();
         services.AddSingleton<ICacheService, CacheService>();
@@ -62,6 +63,8 @@ public static class ServiceCollectionExtensions
         services.AddTransient<IEcfProductionGeneratorService, Production.EcfProductionGeneratorService>();
         services.AddTransient<IEcfProductionService, Production.EcfProductionService>();
         services.AddTransient<Production.IReceivedEcfProductionService, Production.ReceivedEcfProductionService>();
+        // Re-encolar comprobantes atascados o con fallo de conexión (se había perdido en el merge 27c8c8b).
+        services.AddTransient<Production.IEcfRequeueService, Production.EcfRequeueService>();
         services.AddTransient<Production.IEcfLookupService, Production.EcfLookupService>();
         services.AddTransient<Production.IReceivedEcfService, Production.ReceivedEcfService>();
         services.AddTransient<Production.ISignedXmlExportService, Production.SignedXmlExportService>();
