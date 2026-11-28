@@ -33,19 +33,16 @@ public class CertificationRiModelService(
             return new RiRenderResult(await RenderRiForDocumentAsync(clientGuidId, ncf), "application/pdf", $"RI_{ncf}.pdf");
         }
 
-        var doc = await context.Set<CertificationDocument>()
-            .Include(d => d.CertificationProcess)
-            .FirstOrDefaultAsync(d => d.CertificationProcess.ClientId == client.ClientId && d.ENcfSecuence == ncf)
-            ?? throw new InvalidOperationException($"No se encontró el comprobante {ncf} para el cliente.");
+        var doc = await FindDocumentAsync(client.ClientId, ncf);
 
         var company = await BuildCompanyHeaderAsync(client);
+        var xml = await ResolveXmlForRiAsync(doc);
         if (format.Template.Engine == RiTemplateEngine.EasyInvoice)
         {
-            return new RiRenderResult(EasyInvoiceRiRenderer.Render(doc.XmlSent, company), "application/pdf", $"RI_{ncf}.pdf");
+            return new RiRenderResult(EasyInvoiceRiRenderer.Render(xml, company), "application/pdf", $"RI_{ncf}.pdf");
         }
 
         var logo = await formatService.GetLogoForClientAsync(client.ClientId);
-        var xml = await ResolveXmlForRiAsync(doc);
         var html = RiHtmlRenderer.Render(format.Template.Html, xml, company, format.SampleDataJson, logo);
         return new RiRenderResult(Encoding.UTF8.GetBytes(html), "text/html", $"RI_{ncf}.html");
     }
@@ -55,14 +52,26 @@ public class CertificationRiModelService(
         var client = await clientService.GetByAsync(c => c.GuidId == clientGuidId)
             ?? throw new InvalidOperationException($"Cliente {clientGuidId} no encontrado.");
 
-        var doc = await context.Set<CertificationDocument>()
-            .Include(d => d.EcfType)
-            .Include(d => d.CertificationProcess)
-            .FirstOrDefaultAsync(d => d.CertificationProcess.ClientId == client.ClientId && d.ENcfSecuence == ncf)
-            ?? throw new InvalidOperationException($"No se encontró el comprobante {ncf} para el cliente.");
+        var doc = await FindDocumentAsync(client.ClientId, ncf);
 
         var company = await BuildCompanyHeaderAsync(client);
         return RiPdfRenderer.Render(ParseEcfType(doc.EcfType.Code), await ResolveXmlForRiAsync(doc), company);
+    }
+
+    /// <summary>
+    /// Documento del eNCF para la RI. Un 32 &lt; 250k tiene dos con el mismo eNCF (RFCE resumen y
+    /// XML completo MANUAL): se usa el completo, que trae los productos (<see cref="RiDocumentSelection"/>).
+    /// </summary>
+    private async Task<CertificationDocument> FindDocumentAsync(int clientId, string ncf)
+    {
+        var candidates = await context.Set<CertificationDocument>()
+            .Include(d => d.EcfType)
+            .Include(d => d.CertificationProcess)
+            .Where(d => d.CertificationProcess.ClientId == clientId && d.ENcfSecuence == ncf)
+            .ToListAsync();
+
+        return RiDocumentSelection.Pick(candidates)
+            ?? throw new InvalidOperationException($"No se encontró el comprobante {ncf} para el cliente.");
     }
 
     /// <summary>
@@ -108,7 +117,9 @@ public class CertificationRiModelService(
         using (var zipStream = new FileStream(zipPath, FileMode.Create))
         using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, true))
         {
-            foreach (var doc in docs)
+            // Un archivo por eNCF: del 32 < 250k se usa el XML completo (MANUAL), no el RFCE resumen,
+            // y así tampoco se repite el nombre de la entrada en el ZIP.
+            foreach (var doc in RiDocumentSelection.OnePerNcf(docs))
             {
                 try
                 {
@@ -126,7 +137,7 @@ public class CertificationRiModelService(
                     }
                     else if (isEasyInvoice)
                     {
-                        bytes = EasyInvoiceRiRenderer.Render(doc.XmlSent, company);
+                        bytes = EasyInvoiceRiRenderer.Render(xml, company);
                         extension = "pdf";
                     }
                     else

@@ -356,6 +356,64 @@ public static class BusinessSimulationSeeds
                    + ",{\"name\":\"CASCO Y ACCESORIOS\",\"quantity\":1,\"unitPrice\":300.00," + rentalTaxed,
         };
 
+        // Boutique (Id 8): mismas plantillas de Transporte con ítems de ropa y accesorios. Igual que
+        // Renta de Vehículos: la ropa va gravada (1, ITBIS 18% con taxPercentage explícito) en 31,
+        // 33, 34, 41 y 45; 43, 44 y 47 quedan exentos y 46 conserva el indicador de exportación. El
+        // tipo 32 ya tiene muestra propia (Id 8). Sin itemType: se aplica el valor por defecto
+        // de la simulación, como en el resto de las plantillas validadas.
+        var boutiqueItemNames = new Dictionary<string, (string From, string To)>
+        {
+            ["31"] = ("CEDEBRAL 5000 JARABE", "CAMISAS DE VESTIR CABALLERO (LOTE)"),
+            ["33"] = ("GENERAL", "AJUSTE DE PRECIO EN PRENDAS"),
+            ["34"] = ("CORACOR A C/30 TABS.", "CARGO ADICIONAL POR ARREGLO DE PRENDAS"),
+            ["41"] = ("COMISION VERIFON TARJETAS", "SERVICIO DE COSTURA Y AJUSTE DE PRENDAS"),
+            ["43"] = ("PROPIETARIO COMPANIA DE TRANSPORTE DIVER", "REEMBOLSO CAJA CHICA GANCHOS Y BOLSAS"),
+            ["44"] = ("GREEN PIGEON PEAS CARIDOM 24/15 OZ.", "VESTIDO DE NOVIA BORDADO"),
+            ["45"] = ("OXIGEN 200 C/30 TABS.", "UNIFORMES INSTITUCIONALES BORDADOS"),
+            ["46"] = ("AGUACATE CRIOLLO", "PRENDAS DE VESTIR PARA EXPORTACION"),
+            ["47"] = ("SERVICIO PROFESIONAL EXTERIOR", "DISENO DE COLECCION DE MODA EXTERIOR"),
+        };
+
+        const string boutiqueTaxed = "\"billingIndicator\":1,\"taxPercentage\":18}";
+        const string boutiqueExempt = "\"billingIndicator\":4}";
+        var boutiqueExtraItems = new Dictionary<string, string>
+        {
+            ["31"] = "{\"name\":\"PANTALON DE MEZCLILLA DAMA\",\"quantity\":2,\"unitPrice\":1800.00," + boutiqueTaxed
+                   + ",{\"name\":\"ZAPATOS DE CUERO CABALLERO\",\"quantity\":1,\"unitPrice\":3500.00," + boutiqueTaxed
+                   + ",{\"name\":\"CARTERA DE MANO DAMA\",\"quantity\":1,\"unitPrice\":2200.00," + boutiqueTaxed,
+            ["44"] = "{\"name\":\"VELO DE NOVIA\",\"quantity\":1,\"unitPrice\":900.00," + boutiqueExempt
+                   + ",{\"name\":\"ZAPATILLAS DE SATEN\",\"quantity\":1,\"unitPrice\":500.00," + boutiqueExempt,
+            ["45"] = "{\"name\":\"CAMISA POLO BORDADA\",\"quantity\":2,\"unitPrice\":600.00," + boutiqueTaxed
+                   + ",{\"name\":\"GORRA BORDADA\",\"quantity\":1,\"unitPrice\":300.00," + boutiqueTaxed,
+        };
+
+        // Temática una plantilla de Transporte: renombra el ítem principal, pasa los exentos (4) a
+        // gravados con taxPercentage 18 en los tipos indicados e inserta ítems adicionales justo
+        // después del primero (los extras ya traen su propio indicador).
+        static string Theme(
+            string json,
+            string ecfType,
+            Dictionary<string, (string From, string To)> names,
+            string mainItemSuffix,
+            HashSet<string> taxedTypes,
+            Dictionary<string, string> extraItems)
+        {
+            if (!names.TryGetValue(ecfType, out var name)) return json;
+
+            json = json.Replace($"\"name\":\"{name.From}\"", $"\"name\":\"{name.To}\"{mainItemSuffix}");
+
+            if (taxedTypes.Contains(ecfType))
+                json = json.Replace("\"billingIndicator\":4", "\"billingIndicator\":1,\"taxPercentage\":18");
+
+            if (extraItems.TryGetValue(ecfType, out var extra))
+            {
+                var firstItemEnd = json.IndexOf('}', json.IndexOf("\"items\":[", StringComparison.Ordinal));
+                json = json.Insert(firstItemEnd + 1, "," + extra);
+            }
+
+            return json;
+        }
+
         var nextId = samples.Max(s => s.BusinessSimulationSampleId) + 1;
 
         foreach (var businessType in businessTypes.Where(b => b.BusinessTypeId != 1))
@@ -378,23 +436,13 @@ public static class BusinessSimulationSeeds
                     }
                 }
 
-                if (businessType.BusinessTypeId == 15 && rentalItemNames.TryGetValue(ecfType, out var rentalName))
-                {
-                    // Ítem principal tematizado y marcado como servicio (itemType 2).
-                    json = json.Replace($"\"name\":\"{rentalName.From}\"", $"\"name\":\"{rentalName.To}\",\"itemType\":2");
+                // Renta de Vehículos: ítem principal marcado como servicio (itemType 2).
+                if (businessType.BusinessTypeId == 15)
+                    json = Theme(json, ecfType, rentalItemNames, ",\"itemType\":2", rentalTaxedTypes, rentalExtraItems);
 
-                    // La plantilla es exenta (4); se pasa a gravado con taxPercentage 18 explícito
-                    // antes de insertar los extras, que ya traen su propio indicador.
-                    if (rentalTaxedTypes.Contains(ecfType))
-                        json = json.Replace("\"billingIndicator\":4", "\"billingIndicator\":1,\"taxPercentage\":18");
-
-                    if (rentalExtraItems.TryGetValue(ecfType, out var rentalExtra))
-                    {
-                        // Inserta los ítems adicionales justo después del primer ítem.
-                        var firstItemEnd = json.IndexOf('}', json.IndexOf("\"items\":[", StringComparison.Ordinal));
-                        json = json.Insert(firstItemEnd + 1, "," + rentalExtra);
-                    }
-                }
+                // Boutique: ropa y accesorios con los mismos tipos gravados que Renta.
+                if (businessType.BusinessTypeId == 8)
+                    json = Theme(json, ecfType, boutiqueItemNames, string.Empty, rentalTaxedTypes, boutiqueExtraItems);
 
                 samples.Add(new BusinessSimulationSample
                 {
