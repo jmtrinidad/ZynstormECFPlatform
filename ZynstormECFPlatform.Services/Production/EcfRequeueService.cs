@@ -13,7 +13,15 @@ public enum EcfRequeueOutcome { Ok, NotFound, Conflict }
 public sealed record EcfRequeueResult(EcfRequeueOutcome Outcome, EcfRequeueAction? Action, string Message);
 
 /// <summary>Resultado del reenvío masivo de los fallos de conexión.</summary>
-public sealed record EcfBulkRequeueResult(int Requeued, IReadOnlyList<string> Ncfs, string Message, int Superseded = 0);
+/// <summary>Un eNCF que no se reenvió y por qué (texto para mostrar).</summary>
+public sealed record EcfBulkRequeueSkipped(string Ncf, string Reason, string ReasonText);
+
+public sealed record EcfBulkRequeueResult(
+    int Requeued,
+    IReadOnlyList<string> Ncfs,
+    string Message,
+    int Superseded = 0,
+    IReadOnlyList<EcfBulkRequeueSkipped>? Skipped = null);
 
 public interface IEcfRequeueService
 {
@@ -249,7 +257,14 @@ public class EcfRequeueService(StorageContext context, IConfiguration configurat
         if (superseded.Count > 0)
             message += $" {superseded.Count} intento(s) fallido(s) repetido(s) se marcaron como reemplazados.";
 
-        return new EcfBulkRequeueResult(requeued.Count, requeued, message, superseded.Count);
+        var skippedList = decisions
+            .Where(d => d.Reason != EcfRetrySkipReason.None)
+            .OrderBy(d => d.Reason)
+            .ThenBy(d => d.Ncf)
+            .Select(d => new EcfBulkRequeueSkipped(d.Ncf, d.Reason.ToString(), EcfTransportFailureSelection.ReasonText(d.Reason)))
+            .ToList();
+
+        return new EcfBulkRequeueResult(requeued.Count, requeued, message, superseded.Count, skippedList);
     }
 
     /// <summary>Pasa a 13 (reemplazado) los intentos fallidos indicados, con su rastro. Devuelve los ids cambiados.</summary>

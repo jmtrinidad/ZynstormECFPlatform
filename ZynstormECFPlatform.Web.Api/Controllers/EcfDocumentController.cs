@@ -514,7 +514,14 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
             {
                 var userName = User.Identity?.Name ?? CurrentUserId ?? "usuario";
                 var result = await _requeueService.RequeueTransportFailuresAsync(clientId, CurrentUserId, IsSA, userName, cancellationToken);
-                return Ok(new { requeued = result.Requeued, ncfs = result.Ncfs, message = result.Message });
+                return Ok(new
+                {
+                    requeued = result.Requeued,
+                    ncfs = result.Ncfs,
+                    message = result.Message,
+                    superseded = result.Superseded,
+                    skipped = result.Skipped ?? []
+                });
             }
             catch (Exception ex)
             {

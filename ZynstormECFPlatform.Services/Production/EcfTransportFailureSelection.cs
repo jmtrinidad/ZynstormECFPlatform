@@ -131,7 +131,7 @@ public static class EcfTransportFailureSelection
         return parts.Count == 0 ? string.Empty : string.Join("; ", parts);
     }
 
-    private static string ReasonText(EcfRetrySkipReason reason) => reason switch
+    public static string ReasonText(EcfRetrySkipReason reason) => reason switch
     {
         EcfRetrySkipReason.AlreadyAccepted => "ya aceptado(s) en otro envío",
         EcfRetrySkipReason.InProcess => "en proceso o aceptado condicional",
