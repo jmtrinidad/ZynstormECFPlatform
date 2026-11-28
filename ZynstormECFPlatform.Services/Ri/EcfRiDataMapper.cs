@@ -108,6 +108,7 @@ public static class EcfRiDataMapper
 
         return itemElements.Select(item => new RiItem
         {
+            Code = Value(item, "CodigoItem"),
             Description = FirstNonEmpty(Value(item, "DescripcionItem"), Value(item, "NombreItem")),
             Quantity = DecimalValue(item, "CantidadItem"),
             Price = DecimalValue(item, "PrecioUnitarioItem"),

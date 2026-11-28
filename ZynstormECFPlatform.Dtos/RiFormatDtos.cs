@@ -20,12 +20,14 @@ public record ClientTypeSaveDto(
     string? RiHtmlTemplateGuidId,
     string? SampleDataJson);
 
+/// <param name="Engine">"Html" (subido) o "EasyInvoice" (formato PDF del sistema, no se borra).</param>
 public record RiHtmlTemplateDto(
     string GuidId,
     string Name,
     string FileName,
     DateTime RegisteredAt,
-    int InUseCount);
+    int InUseCount,
+    string Engine = "Html");
 
 public record RiHtmlTemplateUploadDto(string Name, string FileName, string Html);
 

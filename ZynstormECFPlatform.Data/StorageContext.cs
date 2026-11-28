@@ -2191,6 +2191,7 @@ public class StorageContext : IdentityDbContext<User, Role, string>, IStorageCon
             entity.Property(e => e.Name).HasMaxLength(150).IsRequired();
             entity.Property(e => e.FileName).HasMaxLength(200).IsRequired();
             entity.Property(e => e.Html).IsRequired();
+            entity.Property(e => e.Engine).HasMaxLength(30).IsRequired().HasDefaultValue(RiTemplateEngine.Html);
 
             entity.Property(c => c.RegisteredAt).HasColumnType(DateTimeColumnType).HasDefaultValueSql(DefaultDateTimeSqlValue);
             entity.Property(c => c.LastUpdateUtc).HasColumnType(DateTimeColumnType);

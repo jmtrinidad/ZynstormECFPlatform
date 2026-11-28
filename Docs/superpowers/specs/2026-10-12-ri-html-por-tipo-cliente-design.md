@@ -112,3 +112,10 @@ Ver la nota al inicio. Plan: implementar y verificar en una rama de trabajo, lue
 - **Logo del cliente:** tabla `ClientLogo` (1 a 1 con `Client`), PNG/JPG/WebP de hasta 500 KB, `GET/PUT RiFormat/clients/{guid}/logo`. Prioridad: logo del cliente > `EmisorLogo` de los datos de muestra del tipo > sin logo (el recuadro se elimina).
 - **Varios formatos por tipo:** tabla `ClientTypeTemplate` (formatos disponibles del tipo). El predeterminado sigue siendo `ClientType.RiHtmlTemplateId` y siempre cuenta como disponible. `POST/DELETE RiFormat/client-types/{guid}/templates/{templateGuid}`. El cliente elige su formato entre los de su tipo (o cualquiera de la biblioteca) con `Client.RiHtmlTemplateId`. No se puede quitar el predeterminado de un tipo.
 - **Dependencia:** AngleSharp 1.8.4 (la 1.3.0 tenía GHSA-pgww-w46g-26qg, mXSS).
+
+## 14. Formato "EasyInvoice" (2026-11-27)
+
+- `RiHtmlTemplate.Engine` (`Html` | `EasyInvoice`, por defecto `Html`). La migración `AddEasyInvoiceRiFormat` agrega la columna y siembra el formato **EasyInvoice** (GuidId fijo `RiTemplateEngine.EasyInvoiceGuidId`, Html vacío).
+- Se asigna como cualquier formato de la biblioteca (predeterminado de un tipo o fijo de un cliente). No se puede borrar ni reemplazar por subida con el mismo nombre.
+- Genera PDF con `EasyInvoiceRiRenderer` (`Services/Ri/EasyInvoice`), port de las plantillas actuales de `EasyInvoice.Reports`: ticket térmico de 72 mm (`InvoicePdf`) para 31-34 y 44-47 (46 y 47 no existen en EasyInvoice y salen como el recibo de factura), hoja carta de compras (`PurchasePdf`) para 41 y ticket de gastos menores (`ExpensePdf`) para 43. No usa logo ni datos de muestra.
+- El PDF por defecto (`RiPdfRenderer`) no cambia.

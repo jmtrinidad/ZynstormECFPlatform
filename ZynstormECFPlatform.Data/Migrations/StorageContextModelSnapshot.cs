@@ -6814,6 +6814,13 @@ namespace ZynstormECFPlatform.Data.Migrations
                     b.Property<DateTime?>("DeletedTimeUtc")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("Engine")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("Html");
+
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasMaxLength(200)

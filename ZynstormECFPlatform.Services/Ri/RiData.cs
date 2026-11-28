@@ -61,6 +61,9 @@ public class Party
 
 public class RiItem
 {
+    /// <summary>CodigoItem del XML (TablaCodigosItem); vacío si no viene.</summary>
+    public string Code { get; set; } = string.Empty;
+
     public string Description { get; set; } = string.Empty;
 
     public decimal Quantity { get; set; }
