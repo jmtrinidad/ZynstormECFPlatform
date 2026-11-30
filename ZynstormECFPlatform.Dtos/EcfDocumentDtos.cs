@@ -19,6 +19,8 @@ namespace ZynstormECFPlatform.Dtos
         public string? Xml { get; set; } // Solo poblado en consulta por GUID
         public string? DgiiMessage { get; set; } // Mensaje devuelto por la DGII
         public string? RequeueAction { get; set; } // "transmit" | "track" | null: qué se puede hacer con un comprobante atascado
+        public bool CanCorrectSequenceExpiration { get; set; } // Solo en consulta por GUID: rechazado por la DGII y se puede corregir el vencimiento
+        public string? SequenceExpirationDate { get; set; } // yyyy-MM-dd; solo en consulta por GUID
     }
 
     public class EcfDocumentStatsDto
@@ -28,5 +30,10 @@ namespace ZynstormECFPlatform.Dtos
         public int Procesando { get; set; }
         public int Rechazadas { get; set; }
         public int Reemplazadas { get; set; } // Intentos fallidos reemplazados por otro envío del mismo eNCF
+    }
+
+    public class CorrectSequenceExpirationRequestDto
+    {
+        public string? SequenceExpirationDate { get; set; } // yyyy-MM-dd
     }
 }

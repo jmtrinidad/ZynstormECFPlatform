@@ -22,10 +22,12 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
         IDgiiExcelReportService dgiiExcelReportService,
         IClientService clientService,
         IEcfRequeueService requeueService,
+        IEcfSequenceExpirationCorrectionService correctionService,
         ILogger<EcfDocumentController> logger) : ControllerBase
     {
         private readonly IEcfDocumentService _ecfDocumentService = ecfDocumentService;
         private readonly IEcfRequeueService _requeueService = requeueService;
+        private readonly IEcfSequenceExpirationCorrectionService _correctionService = correctionService;
         private readonly ISignedXmlExportService _signedXmlExport = signedXmlExportService;
         private readonly IDgiiExcelReportService _dgiiExcelReport = dgiiExcelReportService;
         private readonly IClientService _clientService = clientService;
@@ -314,7 +316,13 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                             document.EcfXmlDocuments.Any(x => !string.IsNullOrEmpty(x.XmlSigned)),
                             document.EcfTransmissions.Any(t => !string.IsNullOrEmpty(t.TrackId)),
                             document.LastUpdateUtc ?? document.RegisteredAt))
-                        ?.ToString().ToLowerInvariant()
+                        ?.ToString().ToLowerInvariant(),
+                    CanCorrectSequenceExpiration = EcfExpirationCorrectionPolicy.CanCorrect(
+                        document.EcfStatusId,
+                        int.TryParse(document.EcfType.Code, out var ecfTypeCode) ? ecfTypeCode : 0,
+                        document.EcfXmlDocuments.Any(x => !string.IsNullOrEmpty(x.XmlUnsigned)),
+                        superseded),
+                    SequenceExpirationDate = document.SequenceExpirationDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                 };
 
                 return Ok(dto);
@@ -498,6 +506,42 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
             {
                 _logger.LogError(ex, "Error re-encolando la factura {Guid}: {Message}", guid, ex.Message);
                 return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Error interno al re-encolar la factura." });
+            }
+        }
+
+        /// <summary>
+        /// Corrige la fecha de vencimiento de secuencia de un comprobante rechazado por la DGII, lo
+        /// firma de nuevo y lo reenvía como un intento nuevo del mismo eNCF. Un SA puede sobre
+        /// cualquier cliente; el resto, solo sobre los suyos.
+        /// </summary>
+        [HttpPost("guid/{guid}/correct-sequence-expiration")]
+        public async Task<IActionResult> CorrectSequenceExpiration(
+            string guid,
+            [FromBody] CorrectSequenceExpirationRequestDto request,
+            CancellationToken cancellationToken = default)
+        {
+            if (!DateTime.TryParseExact(request?.SequenceExpirationDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var newExpiration))
+            {
+                return BadRequest(new { message = "La fecha de vencimiento debe tener el formato yyyy-MM-dd." });
+            }
+
+            try
+            {
+                var userName = User.Identity?.Name ?? CurrentUserId ?? "usuario";
+                var result = await _correctionService.CorrectAndResendAsync(guid, newExpiration, CurrentUserId, IsSA, userName, cancellationToken);
+
+                return result.Outcome switch
+                {
+                    EcfCorrectionOutcome.Ok => Ok(new { newGuid = result.NewGuid, message = result.Message }),
+                    EcfCorrectionOutcome.NotFound => NotFound(new { message = result.Message }),
+                    EcfCorrectionOutcome.Invalid => BadRequest(new { message = result.Message }),
+                    _ => Conflict(new { message = result.Message })
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error corrigiendo el vencimiento de la factura {Guid}: {Message}", guid, ex.Message);
+                return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Error interno al corregir el vencimiento de la factura." });
             }
         }
 
