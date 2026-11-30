@@ -65,6 +65,8 @@ public static class ServiceCollectionExtensions
         services.AddTransient<Production.IReceivedEcfProductionService, Production.ReceivedEcfProductionService>();
         // Re-encolar comprobantes atascados o con fallo de conexión (se había perdido en el merge 27c8c8b).
         services.AddTransient<Production.IEcfRequeueService, Production.EcfRequeueService>();
+        // Corregir la fecha de vencimiento de secuencia de un rechazado y reenviarlo.
+        services.AddTransient<Production.IEcfSequenceExpirationCorrectionService, Production.EcfSequenceExpirationCorrectionService>();
         services.AddTransient<Production.IEcfLookupService, Production.EcfLookupService>();
         services.AddTransient<Production.IReceivedEcfService, Production.ReceivedEcfService>();
         services.AddTransient<Production.ISignedXmlExportService, Production.SignedXmlExportService>();
