@@ -21,6 +21,9 @@ namespace ZynstormECFPlatform.Dtos
         public string? RequeueAction { get; set; } // "transmit" | "track" | null: qué se puede hacer con un comprobante atascado
         public bool CanCorrectSequenceExpiration { get; set; } // Solo en consulta por GUID: rechazado por la DGII y se puede corregir el vencimiento
         public string? SequenceExpirationDate { get; set; } // yyyy-MM-dd; solo en consulta por GUID
+        public string? QrUrl { get; set; } // Solo en consulta por GUID: URL de consulta DGII (ConsultaTimbre/ConsultaTimbreFC) del comprobante
+        public string? SecurityCode { get; set; } // Solo en consulta por GUID: código de seguridad del QR
+        public string? SignatureDate { get; set; } // Solo en consulta por GUID: FechaHoraFirma usada en el QR
     }
 
     public class EcfDocumentStatsDto

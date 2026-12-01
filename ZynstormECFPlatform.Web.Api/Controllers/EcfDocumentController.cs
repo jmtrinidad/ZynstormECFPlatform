@@ -23,8 +23,10 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
         IClientService clientService,
         IEcfRequeueService requeueService,
         IEcfSequenceExpirationCorrectionService correctionService,
+        IConfiguration configuration,
         ILogger<EcfDocumentController> logger) : ControllerBase
     {
+        private readonly IConfiguration _configuration = configuration;
         private readonly IEcfDocumentService _ecfDocumentService = ecfDocumentService;
         private readonly IEcfRequeueService _requeueService = requeueService;
         private readonly IEcfSequenceExpirationCorrectionService _correctionService = correctionService;
@@ -324,6 +326,36 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                         superseded),
                     SequenceExpirationDate = document.SequenceExpirationDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                 };
+
+                // QR de consulta DGII: misma lógica que la consulta de e-CF por API (EcfLookupLogic),
+                // solo para comprobantes aceptados / aceptados condicional / en proceso con XML firmado.
+                var lastTransmission = document.EcfTransmissions.OrderByDescending(t => t.SentAtUtc).FirstOrDefault();
+                var lookupState = EcfLookupLogic.ResolveState(document.EcfStatusId, lastTransmission?.ResponsePayload);
+                var signedXml = document.EcfXmlDocuments
+                    .Where(x => !string.IsNullOrEmpty(x.XmlSigned))
+                    .OrderByDescending(x => x.EcfXmlDocumentId)
+                    .Select(x => x.XmlSigned)
+                    .FirstOrDefault();
+                if (EcfLookupLogic.IsUsable(lookupState) && !string.IsNullOrEmpty(signedXml))
+                {
+                    var qr = EcfLookupLogic.BuildResponse(
+                        new EcfLookupSource(
+                            document.EcfDocumentId,
+                            document.Ncf,
+                            document.Total,
+                            document.IssueDateUtc,
+                            document.SignatureDateTime,
+                            document.Client.Rnc,
+                            document.CustomerRnc ?? string.Empty,
+                            dto.DgiiTrackId,
+                            signedXml),
+                        lookupState,
+                        attempts: 0,
+                        EcfLookupLogic.ResolveEnvironment(_configuration["EcfXmlValidation:TargetDgiiEnvironment"]));
+                    dto.QrUrl = qr.QrUrl;
+                    dto.SecurityCode = qr.SecurityCode;
+                    dto.SignatureDate = qr.SignatureDate;
+                }
 
                 return Ok(dto);
             }
