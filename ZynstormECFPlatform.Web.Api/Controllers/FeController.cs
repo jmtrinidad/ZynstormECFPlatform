@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using System.IO;
 using ZynstormECFPlatform.Services.Production;
 using ZynstormECFPlatform.Services.Ri.Received;
+using ZynstormECFPlatform.Common;
 
 namespace ZynstormECFPlatform.Web.Api.Controllers;
 
@@ -617,15 +618,31 @@ public class FeController : ControllerBase
 
     /// <summary>
     /// Lista los comprobantes XML recibidos y guardados en base de datos para un cliente.
+    /// <paramref name="fromDate"/> y <paramref name="toDate"/> (opcionales, ambos inclusive) filtran por la
+    /// fecha de recepción en hora dominicana, igual que el listado de facturas enviadas.
     /// </summary>
-    
+
     [HttpGet("client/{clientId}/received-files")]
-    public async Task<IActionResult> ListReceivedFiles(int clientId)
+    public async Task<IActionResult> ListReceivedFiles(
+        int clientId,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null)
     {
         try
         {
-            var messages = await _receivedB2BMessageService.GetManyByAsync(m => m.ClientId == clientId);
-            
+            if (fromDate.HasValue && toDate.HasValue && toDate.Value.Date < fromDate.Value.Date)
+            {
+                return BadRequest(new { error = "La fecha 'hasta' no puede ser anterior a la fecha 'desde'." });
+            }
+
+            var fromUtc = fromDate?.Date.ConvertDominicanLocalToUtc();
+            var toUtcExclusive = toDate?.Date.AddDays(1).ConvertDominicanLocalToUtc();
+
+            var messages = await _receivedB2BMessageService.GetManyByAsync(m =>
+                m.ClientId == clientId
+                && (fromUtc == null || m.ReceivedAtUtc >= fromUtc)
+                && (toUtcExclusive == null || m.ReceivedAtUtc < toUtcExclusive));
+
             var files = messages
                 .Select(m =>
                 {

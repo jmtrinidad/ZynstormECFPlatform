@@ -304,12 +304,20 @@ RecurringJob.AddOrUpdate<ZynstormECFPlatform.Services.Jobs.AutomaticReportsJob>(
     new RecurringJobOptions { TimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo") }
 );
 
-RecurringJob.AddOrUpdate<ZynstormECFPlatform.Services.Jobs.ReceivedB2BMessagesCleanupJob>(
-    "ReceivedB2BMessagesCleanup",
-    job => job.CleanupOldMessagesAsync(default),
-    Cron.Daily(3, 0), // 3:00 AM everyday
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo") }
-);
+// DESACTIVADO: la limpieza de comprobantes recibidos (ReceivedB2BMessages con más de 30 días) está apagada
+// porque ahora la pantalla de Recibidas consulta por rango de fechas y debe conservar el historial.
+// Para volver a limpiar la tabla cada cierto tiempo: descomente este bloque y ajuste la frecuencia
+// (Cron.Daily/Weekly/Monthly) y la retención (cutoffDate = UtcNow.AddDays(-30)) en
+// ZynstormECFPlatform.Services/Jobs/ReceivedB2BMessagesCleanupJob.cs.
+// Hangfire guarda el job recurrente en su BD, por eso RemoveIfExists lo elimina en cada arranque;
+// al reactivarlo, borre esa línea RemoveIfExists.
+// RecurringJob.AddOrUpdate<ZynstormECFPlatform.Services.Jobs.ReceivedB2BMessagesCleanupJob>(
+//     "ReceivedB2BMessagesCleanup",
+//     job => job.CleanupOldMessagesAsync(default),
+//     Cron.Daily(3, 0), // 3:00 AM everyday
+//     new RecurringJobOptions { TimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo") }
+// );
+RecurringJob.RemoveIfExists("ReceivedB2BMessagesCleanup");
 
 RecurringJob.AddOrUpdate<ZynstormECFPlatform.Services.Jobs.CertificateExpirationJob>(
     "CertificateExpirationJob",
