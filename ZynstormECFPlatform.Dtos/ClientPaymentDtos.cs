@@ -3,6 +3,21 @@ using ZynstormECFPlatform.Dtos.Converters;
 
 namespace ZynstormECFPlatform.Dtos;
 
+/// <summary>Totales del seguimiento de pagos, calculados sobre todos los clientes con plan.</summary>
+public class ClientPaymentSummaryDto
+{
+    public int TotalClients { get; set; }
+
+    /// <summary>Vencidos que todavía no están suspendidos.</summary>
+    public int OverdueCount { get; set; }
+
+    public int SuspendedCount { get; set; }
+    public int DueSoonCount { get; set; }
+
+    /// <summary>Suma del ciclo de todos los vencidos, suspendidos incluidos.</summary>
+    public decimal OverdueAmount { get; set; }
+}
+
 /// <summary>Fila del seguimiento de pagos. <see cref="Total"/> es el ciclo completo con descuento.</summary>
 public class ClientPaymentDto
 {

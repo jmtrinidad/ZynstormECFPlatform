@@ -163,6 +163,12 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
                 .Where(BillingScope.IndividuallyBilled)
                 .Where(c => c.Plan != null && c.Plan.StatusId == (int)StatusEnum.Active);
 
+        /// <summary>Clientes del seguimiento de pagos, opcionalmente de un solo tipo de plan.</summary>
+        private IQueryable<Client> PaymentClientsQuery(int? planTypeId) =>
+            planTypeId is int type
+                ? ActivePlanClientsQuery().Where(c => c.Plan!.PlanTypeId == type)
+                : ActivePlanClientsQuery();
+
         private string? CurrentUserId => User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         private bool IsSA => User.IsInRole("SA");
 
@@ -806,16 +812,24 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
 
         [HttpGet]
         [Route("payments", Order = 1)]
-        public async Task<IActionResult> GetPaymentClients(CancellationToken cancellationToken = default)
+        public async Task<IActionResult> GetPaymentClients(
+            [FromQuery] bool onlyDue = false,
+            [FromQuery] int? planTypeId = null,
+            CancellationToken cancellationToken = default)
         {
             if (!IsSA) return Forbid();
 
             try
             {
-                var clients = await ActivePlanClientsQuery().OrderBy(c => c.Name).ToListAsync(cancellationToken);
+                var query = PaymentClientsQuery(planTypeId);
+                var candidateIds = await query.Select(c => c.ClientId).ToListAsync(cancellationToken);
+                var pendingByClient = await paymentRegistrationService.GetPendingOveragesAsync(candidateIds, cancellationToken);
+
+                if (onlyDue)
+                    query = query.Where(PaymentDueFilter.Clients(DateTimeExtensions.DrNow, pendingByClient.Keys));
+
+                var clients = await query.OrderBy(c => c.Name).ToListAsync(cancellationToken);
                 var countByClient = await ActiveUserCountsAsync(clients.Select(c => c.ClientId).ToList(), cancellationToken);
-                var pendingByClient = await paymentRegistrationService.GetPendingOveragesAsync(
-                    clients.Select(c => c.ClientId).ToList(), cancellationToken);
 
                 var rows = clients.Select(c =>
                 {
@@ -860,6 +874,32 @@ namespace ZynstormECFPlatform.Web.Api.Controllers
             catch (Exception exception)
             {
                 Logger.LogError(exception, exception.Message);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+        }
+
+        [HttpGet]
+        [Route("payments/summary", Order = 1)]
+        public async Task<IActionResult> GetPaymentSummary(
+            [FromQuery] int? planTypeId = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (!IsSA) return Forbid();
+
+            try
+            {
+                var today = DateTimeExtensions.DrNow;
+                var query = PaymentClientsQuery(planTypeId);
+                var totalClients = await query.CountAsync(cancellationToken);
+                var candidates = await query
+                    .Where(PaymentDueFilter.SummaryCandidates(today, PaymentWarningDays))
+                    .ToListAsync(cancellationToken);
+
+                return Ok(PaymentSummaryBuilder.Build(candidates, totalClients, PaymentWarningDays, today));
+            }
+            catch (Exception exception)
+            {
+                Logger.LogError(exception, "Error consultando el resumen del seguimiento de pagos");
                 return StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
         }

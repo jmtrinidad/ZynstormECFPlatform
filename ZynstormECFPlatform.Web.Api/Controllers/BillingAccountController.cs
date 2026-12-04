@@ -32,11 +32,11 @@ public class BillingAccountController(
     private string? CurrentUserId => User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
     [HttpGet("")]
-    public async Task<IActionResult> GetAll(CancellationToken cancellationToken = default)
+    public async Task<IActionResult> GetAll([FromQuery] bool onlyDue = false, CancellationToken cancellationToken = default)
     {
         try
         {
-            return Ok(await viewService.GetAllAsync(cancellationToken));
+            return Ok(await viewService.GetAllAsync(onlyDue, cancellationToken));
         }
         catch (Exception exception)
         {

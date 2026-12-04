@@ -4,7 +4,8 @@ namespace ZynstormECFPlatform.Services.Billing;
 
 public interface IBillingAccountViewService
 {
-    Task<List<BillingAccountViewDto>> GetAllAsync(CancellationToken cancellationToken = default);
+    /// <summary>Con <paramref name="onlyDue"/> solo las cuentas por pagar (ver <see cref="PaymentDueFilter"/>).</summary>
+    Task<List<BillingAccountViewDto>> GetAllAsync(bool onlyDue = false, CancellationToken cancellationToken = default);
 
     Task<BillingAccountDetailDto?> GetDetailAsync(string accountGuid, CancellationToken cancellationToken = default);
 

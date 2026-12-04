@@ -17,9 +17,18 @@ public class BillingAccountViewService(
     private IQueryable<BillingAccount> AccountsWithDetails() =>
         accountService.Table.AsNoTracking().Include(a => a.Plan).Include(a => a.OwnerUser);
 
-    public async Task<List<BillingAccountViewDto>> GetAllAsync(CancellationToken cancellationToken = default)
+    public async Task<List<BillingAccountViewDto>> GetAllAsync(bool onlyDue = false, CancellationToken cancellationToken = default)
     {
-        var accounts = await AccountsWithDetails().OrderBy(a => a.Name).ToListAsync(cancellationToken);
+        var query = AccountsWithDetails();
+
+        if (onlyDue)
+        {
+            var allIds = await accountService.Table.AsNoTracking().Select(a => a.BillingAccountId).ToListAsync(cancellationToken);
+            var pending = await paymentService.GetPendingOveragesAsync(allIds, cancellationToken);
+            query = query.Where(PaymentDueFilter.Accounts(DateTimeExtensions.DrNow, pending.Keys));
+        }
+
+        var accounts = await query.OrderBy(a => a.Name).ToListAsync(cancellationToken);
         return await BuildViewsAsync(accounts, cancellationToken);
     }
 
